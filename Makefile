@@ -1,4 +1,4 @@
-TESTS = quads mt-gcbench ephemerons finalizers lospace
+TESTS = quads mt-gcbench ephemerons finalizers lospace stress
 COLLECTORS = \
 	bdw \
 	semi \
@@ -153,7 +153,9 @@ $(foreach BENCHMARK,$(TESTS),\
     $(eval $(call benchmark_template,$(BENCHMARK),$(COLLECTOR)))))
 
 # Tests.  "make check" runs the unit tests, and each benchmark with each
-# collector in CHECK_COLLECTORS.  Add BUILD=optdebug to enable assertions.
+# collector in CHECK_COLLECTORS.  It runs those in RESIZE_TESTS again with
+# heaps that start small and resize.  Add BUILD=optdebug to enable
+# assertions.
 CHECK_COLLECTORS ?= $(filter-out bdw,$(COLLECTORS))
 CHECK_THREADS    ?= 4
 CHECK_TIMEOUT    ?= 300
@@ -165,6 +167,20 @@ CHECK_ARGS_mt-gcbench = 4 $(call check_threads,$(1))
 CHECK_ARGS_ephemerons = 20000000 4 $(call check_threads,$(1))
 CHECK_ARGS_finalizers = 20000000 4 $(call check_threads,$(1))
 CHECK_ARGS_lospace    = 1500 256
+CHECK_ARGS_stress     = 2 200 $(call check_threads,$(1))
+
+RESIZE_TESTS    = quads mt-gcbench lospace stress
+RESIZE_POLICIES = growable adaptive
+resize_options  = heap-size-policy=$(1),heap-size=8000000
+
+# "make check-stress" takes about STRESS_SECONDS for each collector in
+# STRESS_COLLECTORS and policy in STRESS_POLICIES.
+STRESS_COLLECTORS ?= parallel-mmc generational-mmc parallel-generational-mmc \
+	stack-conservative-parallel-generational-mmc
+STRESS_POLICIES   ?= fixed $(RESIZE_POLICIES)
+STRESS_SECONDS    ?= 300
+STRESS_THREADS    ?= 4
+STRESS_HEAP_MB    ?= 200
 
 RUN_TEST = @sh test/run-test.sh $(@:check-%=%) $(CHECK_TIMEOUT) $(@:check-%=obj/%.log)
 
@@ -196,15 +212,44 @@ $(foreach BENCHMARK,$(TESTS),\
   $(foreach COLLECTOR,$(CHECK_COLLECTORS),\
     $(eval $(call check_template,$(BENCHMARK),$(COLLECTOR)))))
 
+define check_resize_template
+check-$(1).$(2).$(3): bin/$(1).$(2) | obj
+	$$(RUN_TEST) $$< $(call CHECK_ARGS_$(1),$(2)) $(call resize_options,$(3))
+endef
+
+$(foreach BENCHMARK,$(RESIZE_TESTS),\
+  $(foreach COLLECTOR,$(CHECK_COLLECTORS),\
+    $(foreach POLICY,$(RESIZE_POLICIES),\
+      $(eval $(call check_resize_template,$(BENCHMARK),$(COLLECTOR),$(POLICY))))))
+
+define check_stress_template
+check-stress-$(1).$(2): CHECK_TIMEOUT = $$$$(($(STRESS_SECONDS) + 300))
+check-stress-$(1).$(2): bin/stress.$(1) | obj
+	$$(RUN_TEST) $$< $(STRESS_SECONDS) $(STRESS_HEAP_MB) $(STRESS_THREADS) \
+	  $(if $(filter fixed,$(2)),,$(call resize_options,$(2)))
+endef
+
+$(foreach COLLECTOR,$(STRESS_COLLECTORS),\
+  $(foreach POLICY,$(STRESS_POLICIES),\
+    $(eval $(call check_stress_template,$(COLLECTOR),$(POLICY)))))
+
 CHECK_BENCHMARKS = $(foreach COLLECTOR,$(CHECK_COLLECTORS),$(addsuffix .$(COLLECTOR),$(TESTS)))
+# FIXME: The semi-space collector does not account for a large object that
+# it allocates after a collection, and so fails to grow the heap enough.
+CHECK_RESIZE     = $(filter-out lospace.semi.%,$(foreach POLICY,$(RESIZE_POLICIES),$(foreach COLLECTOR,$(CHECK_COLLECTORS),$(RESIZE_TESTS:%=%.$(COLLECTOR).$(POLICY)))))
+CHECK_STRESS     = $(foreach COLLECTOR,$(STRESS_COLLECTORS),$(STRESS_POLICIES:%=stress-$(COLLECTOR).%))
 
 check-programs: $(UNIT_TESTS:%=bin/%$(EXE)) bin/unload-library.so $(CHECK_BENCHMARKS:%=bin/%)
 check-unit: $(UNIT_TESTS:%=check-%)
 check-benchmarks: $(CHECK_BENCHMARKS:%=check-%)
-check: check-unit check-benchmarks
+check-resize: $(CHECK_RESIZE:%=check-%)
+check: check-unit check-benchmarks check-resize
+check-stress: $(CHECK_STRESS:%=check-%)
 
 .PHONY: all clean check check-programs check-unit check-benchmarks
+.PHONY: check-resize check-stress
 .PHONY: $(UNIT_TESTS:%=check-%) $(CHECK_BENCHMARKS:%=check-%)
+.PHONY: $(CHECK_RESIZE:%=check-%) $(CHECK_STRESS:%=check-%)
 
 .PRECIOUS: $(ALL_TESTS) $(OBJS)
 
