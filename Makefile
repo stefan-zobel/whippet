@@ -65,7 +65,7 @@ DEPFLAGS = -MMD -MP -MF $(@:obj/%.o=.deps/%.d)
 COMPILE  = $(CC) $(CFLAGS) $(CPPFLAGS) $(DEPFLAGS) -o $@
 LINK     = $(CC) $(LDFLAGS) -o $@
 UNAME := $(shell uname -s)
-PLATFORM = $(if $(filter Darwin,$(UNAME)),darwin,$(if $(filter MINGW% MSYS% Windows%,$(UNAME)),windows,gnu-linux))
+PLATFORM = $(if $(filter Windows_NT,$(OS)),windows,$(if $(filter Darwin,$(UNAME)),darwin,gnu-linux))
 POSIX_OBJ = $(if $(filter windows,$(PLATFORM)),,obj/gc-platform-posix.o)
 
 ALL_TESTS = $(foreach COLLECTOR,$(COLLECTORS),$(addsuffix .$(COLLECTOR),$(TESTS)))
@@ -151,6 +151,60 @@ endef
 $(foreach BENCHMARK,$(TESTS),\
   $(foreach COLLECTOR,$(COLLECTORS),\
     $(eval $(call benchmark_template,$(BENCHMARK),$(COLLECTOR)))))
+
+# Tests.  "make check" runs the unit tests, and each benchmark with each
+# collector in CHECK_COLLECTORS.  Add BUILD=optdebug to enable assertions.
+CHECK_COLLECTORS ?= $(filter-out bdw,$(COLLECTORS))
+CHECK_THREADS    ?= 4
+CHECK_TIMEOUT    ?= 300
+
+# The semi-space collector only supports one mutator thread.
+check_threads         = $(if $(filter semi,$(1)),1,$(CHECK_THREADS))
+CHECK_ARGS_quads      = 8 4
+CHECK_ARGS_mt-gcbench = 4 $(call check_threads,$(1))
+CHECK_ARGS_ephemerons = 20000000 4 $(call check_threads,$(1))
+CHECK_ARGS_finalizers = 20000000 4 $(call check_threads,$(1))
+CHECK_ARGS_lospace    = 1500 256
+
+RUN_TEST = @sh test/run-test.sh $(@:check-%=%) $(CHECK_TIMEOUT) $(@:check-%=obj/%.log)
+
+UNIT_TESTS        = test-address-map test-address-set test-platform
+EXE               = $(if $(filter windows,$(PLATFORM)),.exe,)
+UNIT_TEST_CFLAGS  = -Wall $(BUILD_CFLAGS)
+UNIT_TEST_LIBS    = -lpthread $(if $(filter windows,$(PLATFORM)),,-ldl)
+PLATFORM_SOURCES  = src/gc-platform-$(PLATFORM).c $(if $(filter windows,$(PLATFORM)),,src/gc-platform-posix.c)
+
+# These two take minutes without optimization.
+bin/test-address-%$(EXE): test/test-address-%.c src/address-%.h src/address-hash.h | bin
+	$(CC) -Wall -O2 -g -DGC_IMPL=1 -Iapi -Isrc -o $@ $<
+bin/test-platform$(EXE): test/test-platform.c $(PLATFORM_SOURCES) src/gc-platform.h | bin
+	$(CC) $(UNIT_TEST_CFLAGS) $(BUILD_CPPFLAGS) -Iapi -Isrc -o $@ $(filter %.c,$^) $(UNIT_TEST_LIBS)
+bin/unload-library.so: test/unload-library.c | bin
+	$(CC) $(UNIT_TEST_CFLAGS) -fPIC -shared -o $@ $<
+
+check-test-address-map check-test-address-set: check-%: bin/%$(EXE) | obj
+	$(RUN_TEST) $<
+check-test-platform: bin/test-platform$(EXE) bin/unload-library.so | obj
+	$(RUN_TEST) $^
+
+define check_template
+check-$(1).$(2): bin/$(1).$(2) | obj
+	$$(RUN_TEST) $$< $(call CHECK_ARGS_$(1),$(2))
+endef
+
+$(foreach BENCHMARK,$(TESTS),\
+  $(foreach COLLECTOR,$(CHECK_COLLECTORS),\
+    $(eval $(call check_template,$(BENCHMARK),$(COLLECTOR)))))
+
+CHECK_BENCHMARKS = $(foreach COLLECTOR,$(CHECK_COLLECTORS),$(addsuffix .$(COLLECTOR),$(TESTS)))
+
+check-programs: $(UNIT_TESTS:%=bin/%$(EXE)) bin/unload-library.so $(CHECK_BENCHMARKS:%=bin/%)
+check-unit: $(UNIT_TESTS:%=check-%)
+check-benchmarks: $(CHECK_BENCHMARKS:%=check-%)
+check: check-unit check-benchmarks
+
+.PHONY: all clean check check-programs check-unit check-benchmarks
+.PHONY: $(UNIT_TESTS:%=check-%) $(CHECK_BENCHMARKS:%=check-%)
 
 .PRECIOUS: $(ALL_TESTS) $(OBJS)
 
