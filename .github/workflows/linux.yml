@@ -27,3 +27,47 @@ jobs:
         run: make -j"$(getconf _NPROCESSORS_ONLN)" BUILD=${{ matrix.build }} check-programs
       - name: Test
         run: make -k -j2 BUILD=${{ matrix.build }} check
+      # If a test failed, show where the known crashes happen, and whether
+      # the unmodified upstream version crashes too.
+      - name: Install the debugger
+        if: failure()
+        run: sudo apt-get update -q && sudo apt-get install -y -q gdb
+      - name: Show backtraces
+        if: failure()
+        run: &backtraces |
+          debug() {
+            echo "::group::$*"
+            timeout -k 10 120 gdb -batch \
+              -ex 'set debuginfod enabled off' \
+              -ex 'set disable-randomization off' \
+              -ex run \
+              -ex 'info registers' \
+              -ex 'x/8i $pc' \
+              -ex 'bt full' \
+              -ex 'info proc mappings' \
+              -ex 'thread apply all bt' \
+              --args "$@" 2>&1 || echo "gdb: exit status $?"
+            echo "::endgroup::"
+          }
+          for collector in pcc generational-pcc; do
+            debug bin/mt-gcbench.$collector 4 4
+            debug bin/lospace.$collector 1500 256
+          done
+      - name: Check out upstream
+        if: failure()
+        uses: actions/checkout@v6
+        with:
+          repository: wingo/whippet
+          ref: 0a8c9125a3ff4bd4aa0838ff5018936bb05b2fec
+          path: upstream
+      - name: Build upstream
+        if: failure()
+        working-directory: upstream
+        run: |
+          make -j"$(nproc)" BUILD=${{ matrix.build }} \
+            bin/mt-gcbench.pcc bin/mt-gcbench.generational-pcc \
+            bin/lospace.pcc bin/lospace.generational-pcc
+      - name: Show upstream backtraces
+        if: failure()
+        working-directory: upstream
+        run: *backtraces
