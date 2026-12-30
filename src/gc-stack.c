@@ -42,7 +42,13 @@ void gc_stack_init(struct gc_stack *stack, struct gc_stack_addr base) {
 
 void gc_stack_capture_hot(struct gc_stack *stack) {
   stack->hot = capture_current_thread_hot_stack_addr();
+#ifdef __APPLE__
+  // On Darwin, setjmp also saves the signal mask, which costs a
+  // syscall; we only need the callee-saved registers.
+  _setjmp(stack->registers);
+#else
   setjmp(stack->registers);
+#endif
   GC_ASSERT(stack->hot.addr HOTTER_THAN stack->cold.addr);
 }
 
@@ -67,7 +73,8 @@ void gc_stack_visit(struct gc_stack *stack,
   {
     uintptr_t low = (uintptr_t)stack->registers;
     GC_ASSERT(low == align_down(low, sizeof(uintptr_t)));
-    uintptr_t high = low + sizeof(jmp_buf);
+    // Some jmp_buf layouts, e.g. x86_64 Darwin's, end with a partial word.
+    uintptr_t high = align_down(low + sizeof(jmp_buf), sizeof(uintptr_t));
     DEBUG("found mutator register roots for %p: [%p,%p)\n", stack,
           (void*)low, (void*)high);
     visit(low, high, heap, data);

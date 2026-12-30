@@ -45,7 +45,7 @@ struct gc_heap {
   pthread_cond_t mutator_cond;
   size_t size;
   size_t maximum_size; // or 0 if unbounded
-  size_t total_allocated_bytes_at_last_gc;
+  uint64_t total_allocated_bytes_at_last_gc;
   size_t size_at_last_gc;
   int collecting;
   int check_pending_ephemerons;
@@ -453,6 +453,12 @@ trace_one(struct gc_ref ref, struct gc_heap *heap,
   }
 }
 
+static void
+trace_global_conservative_edges(uintptr_t low, uintptr_t high,
+                                struct gc_heap *heap, void *worker) {
+  trace_conservative_edges(low, high, 1, heap, worker);
+}
+
 static inline void
 trace_root(struct gc_root root, struct gc_heap *heap,
            struct gc_trace_worker *worker) {
@@ -470,6 +476,12 @@ trace_root(struct gc_root root, struct gc_heap *heap,
   case GC_ROOT_KIND_CONSERVATIVE_POSSIBLY_INTERIOR_EDGES:
     trace_conservative_edges(root.range.lo_addr, root.range.hi_addr, 1,
                              heap, worker);
+    break;
+  case GC_ROOT_KIND_GLOBAL_CONSERVATIVE_EDGES:
+    // Global root ranges are only guaranteed to be mapped while the
+    // platform layer is visiting them, so trace each one from the visitor.
+    gc_platform_visit_global_conservative_roots
+      (trace_global_conservative_edges, heap, worker);
     break;
   case GC_ROOT_KIND_RESOLVED_EPHEMERONS:
     gc_trace_resolved_ephemerons(root.resolved_ephemerons, tracer_visit,
@@ -785,9 +797,7 @@ enqueue_mutator_conservative_roots(struct gc_heap *heap) {
 static int
 enqueue_global_conservative_roots(struct gc_heap *heap) {
   if (gc_has_global_conservative_roots()) {
-    int possibly_interior = 1;
-    gc_platform_visit_global_conservative_roots
-      (enqueue_conservative_roots, heap, &possibly_interior);
+    gc_tracer_add_root(&heap->tracer, gc_root_global_conservative_edges());
     if (heap->roots)
       gc_tracer_add_root(&heap->tracer, gc_root_heap_pinned_roots(heap));
     return 1;
@@ -1378,6 +1388,9 @@ gc_init(const struct gc_options *options, struct gc_stack_addr stack_base,
         struct gc_heap **heap, struct gc_mutator **mut,
         struct gc_event_listener event_listener,
         void *event_listener_data) {
+  if (gc_has_global_conservative_roots())
+    gc_platform_init();
+
   GC_ASSERT_EQ(gc_allocator_small_granule_size(), NOFL_GRANULE_SIZE);
   GC_ASSERT_EQ(gc_allocator_large_threshold(), LARGE_OBJECT_THRESHOLD);
   GC_ASSERT_EQ(gc_allocator_allocation_pointer_offset(),

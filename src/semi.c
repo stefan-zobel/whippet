@@ -1,4 +1,4 @@
-#include <malloc.h>
+#include <stdlib.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -46,7 +46,7 @@ struct gc_heap {
   double pending_ephemerons_size_factor;
   double pending_ephemerons_size_slop;
   size_t size;
-  size_t total_allocated_bytes_at_last_gc;
+  uint64_t total_allocated_bytes_at_last_gc;
   long count;
   int check_pending_ephemerons;
   const struct gc_options *options;
