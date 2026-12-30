@@ -22,7 +22,7 @@ static inline uintptr_t tag_live(uint8_t alloc_kind) {
 }
 
 static inline uintptr_t* tag_word(struct gc_ref ref) {
-  struct gc_header *header = gc_ref_heap_object(ref);
+  struct gc_header *header = (struct gc_header*)gc_ref_heap_object(ref);
   return &header->tag;
 }
 

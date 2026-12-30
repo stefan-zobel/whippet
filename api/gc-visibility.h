@@ -12,7 +12,11 @@
 
 // FIXME: Conflict with bdw-gc GC_API.  Switch prefix?
 #ifndef GC_API_
+#ifdef __cplusplus
+#define GC_API_ extern "C" GC_INTERNAL
+#else
 #define GC_API_ GC_INTERNAL
+#endif
 #endif
 
 #endif // GC_VISIBILITY_H
