@@ -1284,6 +1284,20 @@ static int heap_init(struct gc_heap *heap, const struct gc_options *options) {
   return 1;
 }
 
+// The copy spaces in struct gc_heap need more alignment than malloc
+// guarantees, so allocate the heap as zeroed, page-aligned memory.
+static size_t heap_struct_size(void) {
+  return align_up(sizeof(struct gc_heap), gc_platform_page_size());
+}
+
+static struct gc_heap* allocate_heap_struct(void) {
+  return gc_platform_acquire_memory(heap_struct_size(), 0);
+}
+
+static void release_heap_struct(struct gc_heap *heap) {
+  gc_platform_release_memory(heap, heap_struct_size());
+}
+
 int gc_init(const struct gc_options *options, struct gc_stack_addr stack_base,
             struct gc_heap **heap, struct gc_mutator **mut,
             struct gc_event_listener event_listener,
@@ -1302,7 +1316,7 @@ int gc_init(const struct gc_options *options, struct gc_stack_addr stack_base,
                  offsetof(struct copy_space_slab, blocks));
   }
 
-  *heap = calloc(1, sizeof(struct gc_heap));
+  *heap = allocate_heap_struct();
   if (!*heap) GC_CRASH();
 
   if (!heap_init(*heap, options))
@@ -1323,7 +1337,7 @@ int gc_init(const struct gc_options *options, struct gc_stack_addr stack_base,
       if (!copy_space_init(heap_new_space(*heap), nursery_size,
                            flags | COPY_SPACE_ALIGNED,
                            (*heap)->background_thread)) {
-        free(*heap);
+        release_heap_struct(*heap);
         *heap = NULL;
         return 0;
       }
@@ -1333,14 +1347,14 @@ int gc_init(const struct gc_options *options, struct gc_stack_addr stack_base,
       if (!copy_space_init(heap_old_space(*heap), (*heap)->size,
                            flags | COPY_SPACE_HAS_FIELD_LOGGING_BITS,
                            (*heap)->background_thread)) {
-        free(*heap);
+        release_heap_struct(*heap);
         *heap = NULL;
         return 0;
       }
     } else {
       if (!copy_space_init(heap_mono_space(*heap), (*heap)->size, flags,
                            (*heap)->background_thread)) {
-        free(*heap);
+        release_heap_struct(*heap);
         *heap = NULL;
         return 0;
       }
