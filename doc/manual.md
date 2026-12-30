@@ -254,6 +254,27 @@ remove any overhead imposed by the division of code into separate
 compilation units.  `embed.mk` includes the necessary LTO flags in
 `GC_CFLAGS` and `GC_LDFLAGS`.
 
+#### CMake, Visual Studio, and C++
+
+As an alternative to `embed.mk`, there is a `CMakeLists.txt`, mainly for
+Clang in Visual Studio 2022.  It defines a function that adds a static
+library with a collector that is specialized for your embedder header:
+
+```cmake
+add_subdirectory(whippet)
+whippet_add_library(my-gc COLLECTOR parallel-generational-mmc
+                    EMBEDDER ${CMAKE_CURRENT_SOURCE_DIR}/my-embedder.h)
+target_link_libraries(my-runtime PRIVATE my-gc)
+```
+
+Targets that link to the library also get the preprocessor definitions
+that the API headers need.  In Visual Studio, install the "C++ Clang
+tools for Windows" component, and configure with `cmake -T ClangCL`.  The
+Microsoft compiler itself can't compile Whippet or its API headers.
+
+Whippet and the embedder header are C, but C++20 code can include the API
+headers.  See `examples/cxx20` for a small multi-threaded runtime.
+
 #### GNU Autotools
 
 To use Whippet from an autotools project, the basic idea is to include a
