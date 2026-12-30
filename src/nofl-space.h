@@ -2132,6 +2132,13 @@ nofl_space_shrink(struct nofl_space *space, size_t bytes) {
       
 // Grow the space by BYTES, and return how much it grew: less than BYTES
 // if it could not acquire the slabs it needed.
+// The size of a space includes the metadata of all of its slabs, even if
+// the space has shrunk and no longer uses most of their blocks.
+static size_t
+nofl_space_metadata_size(struct nofl_space *space) {
+  return space->nslabs * NOFL_META_BLOCKS_PER_SLAB * NOFL_BLOCK_SIZE;
+}
+
 static size_t
 nofl_space_expand(struct nofl_space *space, size_t bytes) {
   // This is an external interface to an embedding collector that possibly

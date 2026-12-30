@@ -599,6 +599,19 @@ resize_heap(struct gc_heap *heap, size_t new_size) {
   HEAP_EVENT(heap, heap_resized, new_size);
 }
 
+// The heap sizer only knows about objects.  Without room for the metadata,
+// a heap that shrinks a lot could end up with no space for objects at all.
+static size_t
+heap_size_for_sizer(struct gc_heap *heap) {
+  size_t metadata_size = nofl_space_metadata_size(heap_nofl_space(heap));
+  return heap->size > metadata_size ? heap->size - metadata_size : 0;
+}
+
+static void
+resize_heap_from_sizer(struct gc_heap *heap, size_t size) {
+  resize_heap(heap, size + nofl_space_metadata_size(heap_nofl_space(heap)));
+}
+
 static double
 heap_last_gc_yield(struct gc_heap *heap) {
   size_t live_size =
@@ -960,8 +973,8 @@ collect(struct gc_mutator *mut, enum gc_collection_kind requested_kind) {
   size_t live_bytes_estimate =
     heap_estimate_live_data_after_gc(heap, live_bytes, yield);
   DEBUG("--- total live bytes estimate: %zu\n", live_bytes_estimate);
-  gc_heap_sizer_on_gc(heap->sizer, heap->size, live_bytes_estimate, pause_ns,
-                      resize_heap);
+  gc_heap_sizer_on_gc(heap->sizer, heap_size_for_sizer(heap),
+                      live_bytes_estimate, pause_ns, resize_heap_from_sizer);
   grow_heap_if_necessary(heap, gc_kind, progress);
   heap->size_at_last_gc = heap->size;
   HEAP_EVENT(heap, restarting_mutators);
@@ -986,8 +999,10 @@ maybe_grow_heap_instead_of_collecting(struct gc_heap *heap,
       double yield_at_last_gc = heap_last_gc_yield (heap);
       uint64_t live_at_last_gc =
         heap->size_at_last_gc * (1.0 - yield_at_last_gc);
-      size_t target_size = gc_heap_sizer_target_size(heap->sizer, heap->size,
-                                                     live_at_last_gc);
+      size_t target_size =
+        gc_heap_sizer_target_size(heap->sizer, heap_size_for_sizer(heap),
+                                  live_at_last_gc)
+        + nofl_space_metadata_size(heap_nofl_space(heap));
       // Only grow if target heap size is greater than current heap size.
       if (target_size > heap->size) {
         target_size = align_up(target_size, NOFL_BLOCK_SIZE);
@@ -1327,7 +1342,7 @@ static uint64_t allocation_counter_from_thread(struct gc_heap *heap) {
 
 static void set_heap_size_from_thread(struct gc_heap *heap, size_t size) {
   if (pthread_mutex_trylock(&heap->lock)) return;
-  resize_heap(heap, size);
+  resize_heap_from_sizer(heap, size);
   pthread_mutex_unlock(&heap->lock);
 }
 
