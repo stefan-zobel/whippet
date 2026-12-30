@@ -1,0 +1,65 @@
+name: Stress
+
+# Long-running tests.  Only run when started by hand.
+on:
+  workflow_dispatch:
+    inputs:
+      seconds:
+        description: Seconds for each collector and heap size policy
+        type: number
+        default: 300
+
+permissions:
+  contents: read
+
+jobs:
+  stress:
+    name: ${{ matrix.os }}, ${{ matrix.collector }}, ${{ matrix.build }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        collector:
+          - parallel-mmc
+          - generational-mmc
+          - parallel-generational-mmc
+          - stack-conservative-parallel-generational-mmc
+        build: [opt, optdebug]
+    timeout-minutes: 350
+    defaults:
+      run:
+        shell: ${{ matrix.os == 'windows-latest' && 'msys2 {0}' || 'bash' }}
+    env:
+      BUILD: ${{ matrix.build }}
+      STRESS_COLLECTORS: ${{ matrix.collector }}
+      STRESS_SECONDS: ${{ inputs.seconds }}
+    steps:
+      # The shell scripts and the Makefile need LF line endings.
+      - name: Keep line endings on checkout
+        if: runner.os == 'Windows'
+        shell: bash
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v6
+      - uses: msys2/setup-msys2@v2
+        if: runner.os == 'Windows'
+        with:
+          msystem: UCRT64
+          install: make mingw-w64-ucrt-x86_64-gcc
+      - name: Show versions
+        run: |
+          uname -a
+          gcc --version
+          make --version
+      - name: Build
+        run: make "bin/stress.$STRESS_COLLECTORS"
+      # One test at a time, as each uses several threads.
+      - name: Test
+        run: make -k check-stress
+      - name: Show statistics
+        if: always()
+        run: |
+          for log in obj/stress-*.log; do
+            echo "== $log"
+            grep -v DEBUG "$log" | tail -n 6
+          done
