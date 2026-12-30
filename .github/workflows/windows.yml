@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   check:
-    name: ${{ matrix.build }}
+    name: GCC, ${{ matrix.build }}
     runs-on: windows-latest
     strategy:
       fail-fast: false
@@ -38,3 +38,21 @@ jobs:
         run: make -j"$(nproc)" BUILD=${{ matrix.build }} check-programs
       - name: Test
         run: make -k -j2 BUILD=${{ matrix.build }} check
+
+  # Clang with the Microsoft C runtime, and the C++20 example.
+  visual-studio:
+    name: Visual Studio Clang, ${{ matrix.config }}
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        config: [Release, Debug]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - name: Configure
+        run: cmake -S . -B build -T ClangCL
+      - name: Build
+        run: cmake --build build --config ${{ matrix.config }} --parallel
+      - name: Test
+        run: ctest --test-dir build -C ${{ matrix.config }} -j2 --output-on-failure
