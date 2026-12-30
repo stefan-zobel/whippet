@@ -20,6 +20,10 @@ jobs:
       run:
         shell: msys2 {0}
     steps:
+      # The shell scripts and the Makefile need LF line endings.
+      - name: Keep line endings on checkout
+        shell: bash
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v6
       - uses: msys2/setup-msys2@v2
         with:
