@@ -86,18 +86,18 @@ DEFINE_SETTER(DOUBLE, double, double)
 
 static int parse_size(const char *arg, size_t *val) {
   char *end;
-  long i = strtol(arg, &end, 0);
-  if (i < 0 || i == LONG_MAX) return 0;
+  long long i = strtoll(arg, &end, 0);
+  if (i < 0 || i == LLONG_MAX) return 0;
   if (end == arg) return 0;
   char delim = *end;
   if (delim == 'k' || delim == 'K')
-    ++end, i *= 1024L;
+    ++end, i *= 1024LL;
   else if (delim == 'm' || delim == 'M')
-    ++end, i *= 1024L * 1024L;
+    ++end, i *= 1024LL * 1024LL;
   else if (delim == 'g' || delim == 'G')
-    ++end, i *= 1024L * 1024L * 1024L;
+    ++end, i *= 1024LL * 1024LL * 1024LL;
   else if (delim == 't' || delim == 'T')
-    ++end, i *= 1024L * 1024L * 1024L * 1024L;
+    ++end, i *= 1024LL * 1024LL * 1024LL * 1024LL;
 
   if (*end != '\0') return 0;
   *val = i;

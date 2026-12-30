@@ -162,7 +162,7 @@ large_object_entry_has_tag(uint8_t entry, uint8_t tag) {
 
 static inline size_t
 large_object_log2(size_t n) {
-  return sizeof(size_t) * 8 - 1 - (size_t)__builtin_clzl(n);
+  return sizeof(unsigned long long) * 8 - 1 - (size_t)__builtin_clzll(n);
 }
 
 static inline int
@@ -734,7 +734,7 @@ large_object_space_init(struct large_object_space *space,
   pthread_mutex_init(&space->lock, NULL);
   pthread_mutex_init(&space->remembered_edges_lock, NULL);
 
-  space->page_size = getpagesize();
+  space->page_size = gc_platform_page_size();
   space->page_size_log2 = __builtin_ctz(space->page_size);
 
   space->marked = LARGE_OBJECT_MARK_0;
