@@ -1513,6 +1513,7 @@ gc_finish_for_thread(struct gc_mutator *mut) {
   free(mut);
 }
 
+// The caller has to capture the stack before.
 static void
 deactivate_mutator(struct gc_heap *heap, struct gc_mutator *mut) {
   GC_ASSERT(mut->active);
@@ -1522,7 +1523,6 @@ deactivate_mutator(struct gc_heap *heap, struct gc_mutator *mut) {
   heap_lock(heap);
   heap->inactive_mutator_count++;
   mut->active = 0;
-  gc_stack_capture_hot(&mut->stack);
   if (all_mutators_stopped(heap))
     pthread_cond_signal(&heap->collector_cond);
   heap_unlock(heap);
@@ -1540,6 +1540,7 @@ reactivate_mutator(struct gc_heap *heap, struct gc_mutator *mut) {
 
 void gc_deactivate(struct gc_mutator *mut) {
   GC_ASSERT(mut->active);
+  gc_stack_capture_hot(&mut->stack);
   deactivate_mutator(mutator_heap(mut), mut);
 }
 
@@ -1553,6 +1554,7 @@ gc_deactivate_for_call(struct gc_mutator *mut,
                        void* (*f)(struct gc_mutator*, void*),
                        void *data) {
   struct gc_heap *heap = mutator_heap(mut);
+  gc_stack_capture_hot(&mut->stack);
   deactivate_mutator(heap, mut);
   void *ret = f(mut, data);
   reactivate_mutator(heap, mut);
@@ -1568,7 +1570,9 @@ gc_reactivate_for_call(struct gc_mutator *mut,
   if (reactivate)
     reactivate_mutator(heap, mut);
   void *ret = f(mut, data);
-  if (reactivate)
+  if (reactivate) {
+    gc_stack_capture_hot(&mut->stack);
     deactivate_mutator(heap, mut);
+  }
   return ret;
 }
