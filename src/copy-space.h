@@ -868,11 +868,18 @@ static void
 copy_space_expand(struct copy_space *space, size_t bytes) {
   GC_ASSERT(!copy_space_fixed_size(space));
   ssize_t to_acquire = -copy_space_maybe_reacquire_memory(space, bytes);
-  if (to_acquire <= 0) return;
-  size_t reserved = align_up(to_acquire, COPY_SPACE_SLAB_SIZE);
-  size_t nslabs = reserved / COPY_SPACE_SLAB_SIZE;
+  // Less than a block may remain, to be made up later.  Adding a slab for
+  // it would make the space grow each time that the heap is resized.
+  if (to_acquire < COPY_SPACE_BLOCK_SIZE) return;
+  // Not all blocks of a slab are available for objects.
+  size_t payload_size = COPY_SPACE_BLOCK_SIZE *
+    (COPY_SPACE_NONHEADER_BLOCKS_PER_SLAB
+     - copy_space_first_payload_block(space));
+  size_t nslabs = (to_acquire + payload_size - 1) / payload_size;
   struct copy_space_slab *slabs =
     copy_space_allocate_slabs(nslabs, space->flags);
+  if (!slabs)
+    GC_CRASH();
   copy_space_add_slabs(space, slabs, nslabs);
 
   struct gc_lock lock = copy_space_lock(space);
@@ -884,7 +891,6 @@ copy_space_expand(struct copy_space *space, size_t bytes) {
       block->all_zeroes[0] = block->all_zeroes[1] = 1;
       block->in_core = 0;
       copy_space_page_out_block(space, block, &lock);
-      reserved -= COPY_SPACE_BLOCK_SIZE;
     }
   }
   gc_lock_release(&lock);

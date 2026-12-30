@@ -656,7 +656,9 @@ static void heap_reset_large_object_pages(struct gc_heap *heap, size_t npages) {
   GC_ASSERT(npages <= previous);
   size_t bytes = (previous - npages) <<
     heap_large_object_space(heap)->page_size_log2;
-  copy_space_reacquire_memory(heap_resizable_space(heap), bytes);
+  // If the heap grew while large objects used part of it, the space may
+  // not have enough blocks yet.
+  copy_space_expand(heap_resizable_space(heap), bytes);
 }
 
 static void wait_for_mutators_to_stop(struct gc_heap *heap) {
