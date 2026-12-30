@@ -1090,6 +1090,16 @@ compute_trace_kind(enum gc_allocation_kind kind) {
   }
 }
 
+// Requests are made with the heap lock when the background thread shrinks
+// the heap, so with the lock we see either all of its changes or none.
+static uint64_t
+count_large_object_requests(struct gc_heap *heap) {
+  pthread_mutex_lock(&heap->lock);
+  uint64_t requests = gc_atomic_load(&heap->large_object_requests);
+  pthread_mutex_unlock(&heap->lock);
+  return requests;
+}
+
 static void*
 allocate_large(struct gc_mutator *mut, size_t size,
                enum gc_trace_kind kind) {
@@ -1106,18 +1116,26 @@ allocate_large(struct gc_mutator *mut, size_t size,
   // Whether a collection counts as progress doesn't tell if there is enough
   // memory now: it can release nothing, or a collection for another mutator
   // can have released it all just before.  So always look, and give up when
-  // nothing was released, unless other mutators have asked for more meanwhile.
+  // nothing was released, unless other mutators have asked for more or the
+  // background thread has shrunk the heap meanwhile.
   size_t pending = nofl_space_shrink(nofl_space, 0);
-  while (pending) {
-    uint64_t requests = gc_atomic_load(&heap->large_object_requests);
-    trigger_collection(mut, GC_COLLECTION_COMPACTING, size);
-    size_t still_pending = nofl_space_shrink(nofl_space, 0);
-    if (still_pending >= pending
-        && requests == gc_atomic_load(&heap->large_object_requests)) {
-      nofl_space_maybe_reacquire_memory(nofl_space, bytes);
-      return heap->allocation_failure(heap, size);
+  if (pending) {
+    // Count the requests before looking at the pending bytes, so that we
+    // don't miss one that adds to them.
+    uint64_t requests = count_large_object_requests(heap);
+    pending = nofl_space_shrink(nofl_space, 0);
+    while (pending) {
+      trigger_collection(mut, GC_COLLECTION_COMPACTING, size);
+      uint64_t new_requests = count_large_object_requests(heap);
+      size_t still_pending = nofl_space_shrink(nofl_space, 0);
+      if (still_pending >= pending
+          && requests == count_large_object_requests(heap)) {
+        nofl_space_maybe_reacquire_memory(nofl_space, bytes);
+        return heap->allocation_failure(heap, size);
+      }
+      pending = still_pending;
+      requests = new_requests;
     }
-    pending = still_pending;
   }
   gc_atomic_fetch_add(&heap->large_object_pages, npages);
 
@@ -1342,7 +1360,17 @@ static uint64_t allocation_counter_from_thread(struct gc_heap *heap) {
 
 static void set_heap_size_from_thread(struct gc_heap *heap, size_t size) {
   if (pthread_mutex_trylock(&heap->lock)) return;
-  resize_heap_from_sizer(heap, size);
+  size_t old_size = heap->size;
+  // Don't take memory from a large allocation that is waiting for it.  The
+  // next collection sets the heap size anyway.
+  int waiting =
+    gc_atomic_load(&heap_nofl_space(heap)->pending_unavailable_bytes) > 0;
+  if (!waiting || heap_size_for_sizer(heap) < size)
+    resize_heap_from_sizer(heap, size);
+  // If a large allocation is about to look for the memory that a collection
+  // released for it, it should notice that it has to try again.
+  if (heap->size < old_size)
+    gc_atomic_fetch_add(&heap->large_object_requests, 1);
   pthread_mutex_unlock(&heap->lock);
 }
 
