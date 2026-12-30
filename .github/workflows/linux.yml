@@ -1,0 +1,29 @@
+name: Linux
+
+# Only run when started by hand.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: ${{ matrix.build }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [opt, optdebug]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - name: Show versions
+        run: |
+          uname -a
+          gcc --version
+          make --version
+      - name: Build
+        run: make -j"$(getconf _NPROCESSORS_ONLN)" BUILD=${{ matrix.build }} check-programs
+      - name: Test
+        run: make -k -j2 BUILD=${{ matrix.build }} check
