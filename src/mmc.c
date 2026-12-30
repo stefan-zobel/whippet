@@ -1103,15 +1103,15 @@ allocate_large(struct gc_mutator *mut, size_t size,
   nofl_space_request_release_memory(nofl_space, bytes);
   gc_atomic_fetch_add(&heap->large_object_requests, 1);
 
-  // A collection can count as progress without releasing any memory, so
-  // also give up when one releases nothing, unless other mutators have
-  // asked for more meanwhile.
+  // Whether a collection counts as progress doesn't tell if there is enough
+  // memory now: it can release nothing, or a collection for another mutator
+  // can have released it all just before.  So always look, and give up when
+  // nothing was released, unless other mutators have asked for more meanwhile.
   size_t pending = nofl_space_shrink(nofl_space, 0);
   while (pending) {
     uint64_t requests = gc_atomic_load(&heap->large_object_requests);
-    size_t still_pending = pending;
-    if (trigger_collection(mut, GC_COLLECTION_COMPACTING, size))
-      still_pending = nofl_space_shrink(nofl_space, 0);
+    trigger_collection(mut, GC_COLLECTION_COMPACTING, size);
+    size_t still_pending = nofl_space_shrink(nofl_space, 0);
     if (still_pending >= pending
         && requests == gc_atomic_load(&heap->large_object_requests)) {
       nofl_space_maybe_reacquire_memory(nofl_space, bytes);
