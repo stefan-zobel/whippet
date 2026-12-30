@@ -1,8 +1,10 @@
-// A library with writable data, which test-platform-windows.c loads and
-// unloads while another thread visits global roots.
+// A library with writable data, which test-platform.c loads and unloads
+// while another thread visits global roots.
 
-int unload_data[65536] = {1};
+#ifdef _WIN32
+#define EXPORT __declspec(dllexport)
+#else
+#define EXPORT __attribute__((visibility("default")))
+#endif
 
-__declspec(dllexport) int unload_get(int i) {
-  return unload_data[i];
-}
+EXPORT int unload_data[65536] = {1};
