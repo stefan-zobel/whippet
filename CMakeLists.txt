@@ -25,18 +25,23 @@ foreach(roots "" stack-conservative- heap-conservative-)
   endforeach()
 endforeach()
 
-find_package(Threads REQUIRED)
-
 # Add a static library with the collector COLLECTOR, specialized for the
 # object model in the header EMBEDDER.  Targets that link to it get the
 # definitions that the API headers need.
+#
+# The caller is usually in another directory, which sees neither the
+# variables nor the imported targets of this one.
+set_property(GLOBAL PROPERTY WHIPPET_COLLECTORS ${WHIPPET_COLLECTORS})
 function(whippet_add_library target)
   cmake_parse_arguments(PARSE_ARGV 1 ARG "" "COLLECTOR;EMBEDDER" "")
-  if(NOT ARG_COLLECTOR IN_LIST WHIPPET_COLLECTORS)
+  get_property(collectors GLOBAL PROPERTY WHIPPET_COLLECTORS)
+  if(NOT ARG_COLLECTOR IN_LIST collectors)
     message(FATAL_ERROR "Unknown collector '${ARG_COLLECTOR}'")
   endif()
   string(REGEX MATCH "[a-z]+$" impl ${ARG_COLLECTOR})
-  set(src ${WHIPPET_DIR}/src)
+  set(whippet ${CMAKE_CURRENT_FUNCTION_LIST_DIR})
+  set(src ${whippet}/src)
+  find_package(Threads REQUIRED)
 
   if(WIN32)
     set(platform ${src}/gc-platform-windows.c)
@@ -52,7 +57,7 @@ function(whippet_add_library target)
   set_target_properties(${target} PROPERTIES
     C_STANDARD 17 C_EXTENSIONS ON C_VISIBILITY_PRESET hidden)
 
-  target_include_directories(${target} PUBLIC ${WHIPPET_DIR}/api)
+  target_include_directories(${target} PUBLIC ${whippet}/api)
   target_compile_definitions(${target}
     PUBLIC GC_ATTRS="${impl}-attrs.h" $<$<CONFIG:Debug>:GC_DEBUG=1>
     PRIVATE GC_EMBEDDER="${ARG_EMBEDDER}")
@@ -74,7 +79,7 @@ function(whippet_add_library target)
   target_compile_options(${target} PRIVATE -fno-strict-aliasing -Wno-unused)
   target_link_libraries(${target} PUBLIC Threads::Threads)
   if(MSVC)
-    target_include_directories(${target} PRIVATE ${WHIPPET_DIR}/compat/msvc)
+    target_include_directories(${target} PRIVATE ${whippet}/compat/msvc)
     target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS
                                _CRT_NONSTDC_NO_WARNINGS)
   else()
@@ -150,3 +155,20 @@ foreach(collector ${WHIPPET_TEST_COLLECTORS})
     set_tests_properties(${name} PROPERTIES TIMEOUT 300)
   endif()
 endforeach()
+
+# Embed Whippet in another project, as the manual describes.
+set(embed_options -DCMAKE_BUILD_TYPE=$<CONFIG>)
+if(NOT CMAKE_GENERATOR MATCHES "Visual Studio")
+  list(APPEND embed_options -DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}
+       -DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER})
+endif()
+add_test(NAME cmake-embed COMMAND ${CMAKE_CTEST_COMMAND}
+  --build-and-test ${WHIPPET_DIR}/test/cmake-embed
+                   ${CMAKE_CURRENT_BINARY_DIR}/cmake-embed
+  --build-generator ${CMAKE_GENERATOR}
+  --build-generator-platform "${CMAKE_GENERATOR_PLATFORM}"
+  --build-generator-toolset "${CMAKE_GENERATOR_TOOLSET}"
+  --build-config $<CONFIG>
+  --build-options ${embed_options}
+  --test-command ${CMAKE_CTEST_COMMAND} -C $<CONFIG> --output-on-failure)
+set_tests_properties(cmake-embed PROPERTIES TIMEOUT 600)
