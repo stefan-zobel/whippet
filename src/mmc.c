@@ -1093,9 +1093,10 @@ compute_trace_kind(enum gc_allocation_kind kind) {
 // Requests are made with the heap lock when the background thread shrinks
 // the heap, so with the lock we see either all of its changes or none.
 static uint64_t
-count_large_object_requests(struct gc_heap *heap) {
+count_large_object_requests(struct gc_heap *heap, size_t *heap_size) {
   pthread_mutex_lock(&heap->lock);
   uint64_t requests = gc_atomic_load(&heap->large_object_requests);
+  *heap_size = heap->size;
   pthread_mutex_unlock(&heap->lock);
   return requests;
 }
@@ -1117,24 +1118,32 @@ allocate_large(struct gc_mutator *mut, size_t size,
   // memory now: it can release nothing, or a collection for another mutator
   // can have released it all just before.  So always look, and give up when
   // nothing was released, unless other mutators have asked for more or the
-  // background thread has shrunk the heap meanwhile.
+  // background thread has shrunk the heap meanwhile.  Also go on if the heap
+  // has grown: when that takes new slabs, their metadata adds to the pending
+  // bytes, possibly more than the collection released.
   size_t pending = nofl_space_shrink(nofl_space, 0);
   if (pending) {
     // Count the requests before looking at the pending bytes, so that we
     // don't miss one that adds to them.
-    uint64_t requests = count_large_object_requests(heap);
+    size_t heap_size;
+    uint64_t requests = count_large_object_requests(heap, &heap_size);
     pending = nofl_space_shrink(nofl_space, 0);
     while (pending) {
       trigger_collection(mut, GC_COLLECTION_COMPACTING, size);
-      uint64_t new_requests = count_large_object_requests(heap);
+      size_t new_heap_size;
+      uint64_t new_requests =
+        count_large_object_requests(heap, &new_heap_size);
       size_t still_pending = nofl_space_shrink(nofl_space, 0);
+      size_t last_heap_size;
       if (still_pending >= pending
-          && requests == count_large_object_requests(heap)) {
+          && requests == count_large_object_requests(heap, &last_heap_size)
+          && last_heap_size <= heap_size) {
         nofl_space_maybe_reacquire_memory(nofl_space, bytes);
         return heap->allocation_failure(heap, size);
       }
       pending = still_pending;
       requests = new_requests;
+      heap_size = new_heap_size;
     }
   }
   gc_atomic_fetch_add(&heap->large_object_pages, npages);
